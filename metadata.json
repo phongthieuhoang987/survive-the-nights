@@ -1,0 +1,6 @@
+{
+  "name": "Survive the nights",
+  "description": "A 2D top-down survival horror game where you barricade doors, hide in the dark, and survive until dawn.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

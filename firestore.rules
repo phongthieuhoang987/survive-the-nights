@@ -1,0 +1,126 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---- Reusable Hardened Helpers ----
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidUserProfile(data) {
+      return data.uid is string &&
+        data.uid.size() >= 1 &&
+        data.uid.size() <= 128 &&
+        data.uid.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.uid == request.auth.uid &&
+        data.username is string &&
+        data.username.size() >= 1 &&
+        data.username.size() <= 24 &&
+        data.email is string &&
+        data.email.size() >= 3 &&
+        data.email.size() <= 120 &&
+        data.wins is int &&
+        data.wins >= 0 &&
+        data.wins <= 1000000 &&
+        data.losses is int &&
+        data.losses >= 0 &&
+        data.losses <= 1000000 &&
+        data.bestSurvivedSec is int &&
+        data.bestSurvivedSec >= 0 &&
+        data.bestSurvivedSec <= 360 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidUsernameUpdate() {
+      return incoming().diff(existing()).affectedKeys().hasOnly(['username', 'updatedAt']) &&
+        incoming().uid == existing().uid &&
+        incoming().email == existing().email &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time;
+    }
+
+    function isValidMatchResultUpdate() {
+      return incoming().diff(existing()).affectedKeys().hasOnly(['wins', 'losses', 'bestSurvivedSec', 'updatedAt']) &&
+        incoming().uid == existing().uid &&
+        incoming().email == existing().email &&
+        incoming().username == existing().username &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().wins >= existing().wins &&
+        incoming().losses >= existing().losses &&
+        (incoming().wins - existing().wins) <= 1 &&
+        (incoming().losses - existing().losses) <= 1 &&
+        ((incoming().wins - existing().wins) + (incoming().losses - existing().losses)) == 1 &&
+        incoming().bestSurvivedSec >= existing().bestSurvivedSec;
+    }
+
+    // Owner-only private account profile & survival stats (contains PII: email)
+    match /users/{userId} {
+      // Strictly owner-only single-document read (PII isolated; no list queries)
+      allow get: if isSignedIn() && isValidId(userId) && isOwner(userId);
+      allow list: if false;
+
+      allow create: if isSignedIn() &&
+        isValidId(userId) &&
+        isOwner(userId) &&
+        incoming().keys().hasAll([
+          'uid',
+          'username',
+          'email',
+          'wins',
+          'losses',
+          'bestSurvivedSec',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'uid',
+          'username',
+          'email',
+          'wins',
+          'losses',
+          'bestSurvivedSec',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        isValidUserProfile(incoming()) &&
+        incoming().uid == userId &&
+        (!('email' in request.auth.token) || incoming().email == request.auth.token.email) &&
+        incoming().wins == 0 &&
+        incoming().losses == 0 &&
+        incoming().bestSurvivedSec == 0 &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isSignedIn() &&
+        isValidId(userId) &&
+        isOwner(userId) &&
+        isValidUserProfile(incoming()) &&
+        (isValidUsernameUpdate() || isValidMatchResultUpdate());
+
+      allow delete: if false;
+    }
+  }
+}
